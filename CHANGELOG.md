@@ -3,6 +3,12 @@
 Release tags are `vX.Y.Z` = the `version` in `package.json`. A project pins one in its manifest
 (`…com.unpseudo.autoplay.git#vX.Y.Z`); updating the package there = bumping that tag.
 
+## [0.2.2] - 2026-12-04
+
+### Added
+- `AutoplayVirtualInput.LeftDown()` / `LeftUp()`: hold the virtual left button across frames (a hold-to-confirm, a
+  drag), released by `ReleaseAll()` like held keys.
+
 ## [0.2.1] - 2026-10-19
 
 ### Fixed

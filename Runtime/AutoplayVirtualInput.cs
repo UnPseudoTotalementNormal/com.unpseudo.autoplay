@@ -242,6 +242,22 @@ namespace Unpseudo.Autoplay
             yield return null;
         }
 
+        /// <summary>Left button down until <see cref="LeftUp"/>, at the current position (a hold-to-confirm, a drag).</summary>
+        public IEnumerator LeftDown()
+        {
+            leftDown = true;
+            QueueMouse(Position, Vector2.zero, true);
+            yield return null;
+        }
+
+        /// <summary>Releases the left button held by <see cref="LeftDown"/>.</summary>
+        public IEnumerator LeftUp()
+        {
+            leftDown = false;
+            QueueMouse(Position, Vector2.zero, false);
+            yield return null;
+        }
+
         private readonly HashSet<Key> heldKeys = new();
 
         private void QueueKeyboard()
