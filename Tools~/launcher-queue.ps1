@@ -1,37 +1,89 @@
-# Shared by launch-background.ps1 and launch-net.ps1 (dot-sourced): one autoplay run at a time on the machine, in order.
+# Shared by launch-background.ps1 and launch-net.ps1 (dot-sourced): who may play now, when several sessions share a machine.
 #
-# Two runs share ports, CPU and GPU (seen: a second campaign on the same port, a client crashed in the graphics driver),
-# so a launcher waits for its turn. AUTOPLAY_MAX_PARALLEL=N lets N runs share the machine (each on its own port).
+# In order (FIFO): a launcher counts the ACTIVE launchers (a game process of theirs is alive) and the launchers still
+# WAITING that started before it (tie: lower pid first). The oldest waiter always goes first.
+#   - nobody ahead: go, whatever the memory (one run at a time always works);
+#   - one run ahead: go beside it when it comes from another build (two runs of one checkout share its runs folder) AND
+#     the memory allows it: free memory, minus what the runs ahead have not taken yet (a game that starts), minus what
+#     this run needs, must leave $AutoplayReserveGB for the rest of the machine (editors, builds);
+#   - two ahead: wait.
+# Measured on 2026-12-26 (32 GB, 16 threads): one run at a time made four sessions wait 88 min for 47 min of play, with
+# 7 to 17 GB free most of the time. A game process takes 1.2 to 1.4 GB.
+# AUTOPLAY_MAX_PARALLEL=N (lanes of a sweep, or 1 to play alone): exactly N at once, no memory or build condition.
 #
-# FIFO: a launcher counts the ACTIVE launchers (a game process of theirs is alive) and the launchers still WAITING that
-# started before it (tie: lower pid first), and goes when that count is below the limit. The oldest waiter always goes
-# first. The previous rule counted every other launcher, waiting or not: two launchers waiting at the same time (two
-# lanes of a sweep, or two sessions) each waited for the other until the 60 min deadline (2026-10-09).
-# Safety net for launchers of an older version of this rule (other checkouts) that still wait for any launcher: when no
-# launcher has been active for 15 s, the waiters go one by one, 10 s apart in age order.
+# Safety net for launchers of an older version of this rule (other checkouts): when no launcher has been active for 15 s,
+# the waiters go one by one, 10 s apart in age order.
+# Every start is one line of %LOCALAPPDATA%/com.unpseudo.autoplay/queue.jsonl: how long it waited and why, what was free.
+
+$AutoplayGameGB = 1.4
+$AutoplayReserveGB = 3.0
+$AutoplayPortsTaken = @()
+
+# The decision alone, on plain values (tested by test-launcher-queue.ps1). $Ahead: Exe, Clients, GameGB (already taken).
+function Get-AutoplayTurn($Ahead, [string]$Exe, [int]$Clients, [double]$FreeGB, [int]$MaxParallel, [bool]$Explicit) {
+    $Ahead = @($Ahead)
+    if ($Ahead.Count -eq 0) { return 'go' }
+    if ($Ahead.Count -ge $MaxParallel) { return 'busy' }
+    if ($Explicit) { return 'go' }
+    $left = $FreeGB - $AutoplayGameGB * (1 + $Clients)
+    foreach ($run in $Ahead) {
+        if ($run.Exe -eq $Exe) { return 'same build' }
+        $left -= [Math]::Max(0.0, $AutoplayGameGB * (1 + $run.Clients) - $run.GameGB)
+    }
+    if ($left -lt $AutoplayReserveGB) { return 'memory' }
+    return 'go'
+}
+
+# What a launcher's command line says of its run.
+function Read-AutoplayLauncher([string]$CommandLine) {
+    $exe = ''
+    if ($CommandLine -match '-Exe\s+(?:"([^"]+)"|(\S+))') { $exe = "$($Matches[1])$($Matches[2])".Replace('/', '\').ToLowerInvariant() }
+    $clients = 0
+    if ($CommandLine -match 'launch-net\.ps1') { $clients = 3; if ($CommandLine -match '-Clients\s+(\d+)') { $clients = [int]$Matches[1] } }
+    $port = 0
+    if ($CommandLine -match '-Port\s+(\d+)') { $port = [int]$Matches[1] }
+    return [pscustomobject]@{ Exe = $exe; Clients = $clients; Port = $port }
+}
 
 function Wait-AutoplayLauncherTurn {
-    $maxParallel = 1
-    if ($env:AUTOPLAY_MAX_PARALLEL -match '^\d+$') { $maxParallel = [Math]::Max(1, [int]$env:AUTOPLAY_MAX_PARALLEL) }
+    $maxParallel = 2
+    $explicit = $env:AUTOPLAY_MAX_PARALLEL -match '^\d+$'
+    if ($explicit) { $maxParallel = [Math]::Max(1, [int]$env:AUTOPLAY_MAX_PARALLEL) }
     $self = Get-CimInstance Win32_Process -Filter "ProcessId=$PID" -ErrorAction SilentlyContinue
     $selfStart = if ($self) { $self.CreationDate } else { Get-Date }
-    $waitedFor = $null
+    $own = Read-AutoplayLauncher "$($self.CommandLine)"
+    $arrived = Get-Date
+    $waited = @{}
+    $why = 'go'
+    $free = 0.0
+    $ahead = @()
     $idleSince = $null
     $queueDeadline = (Get-Date).AddMinutes(60)
     while ((Get-Date) -lt $queueDeadline) {
+        $polled = Get-Date
         $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $free = (Get-CimInstance Win32_OperatingSystem -ErrorAction SilentlyContinue).FreePhysicalMemory / 1MB
         $launchers = @($all | Where-Object {
             $_.ProcessId -ne $PID -and ($_.Name -eq 'powershell.exe' -or $_.Name -eq 'pwsh.exe') -and
             $_.CommandLine -match 'launch-(net|background)\.ps1' })
-        $parents = @{}
-        foreach ($p in $all) {
-            if ($p.Name -ne 'conhost.exe') { $parents[[int]$p.ParentProcessId] = $true }
+        $active = @()
+        $olderWaiting = @()
+        foreach ($launcher in $launchers) {
+            # csc / cvtres: Add-Type compiling in a launcher that has not started its game yet.
+            $games = @($all | Where-Object {
+                $_.ParentProcessId -eq $launcher.ProcessId -and $_.CreationDate -ge $launcher.CreationDate -and
+                $_.Name -notin 'conhost.exe', 'csc.exe', 'cvtres.exe' })
+            $run = Read-AutoplayLauncher $launcher.CommandLine
+            $run | Add-Member ProcessId $launcher.ProcessId
+            $run | Add-Member GameGB (($games | Measure-Object WorkingSetSize -Sum).Sum / 1GB)
+            $run | Add-Member Ports @($games | ForEach-Object { if ($_.CommandLine -match '-autoplay-port\s+(\d+)') { [int]$Matches[1] } })
+            if ($games.Count -gt 0) { $active += $run }
+            elseif ($launcher.CreationDate -lt $selfStart -or
+                    ($launcher.CreationDate -eq $selfStart -and $launcher.ProcessId -lt $PID)) { $olderWaiting += $run }
         }
-        $active = @($launchers | Where-Object { $parents.ContainsKey([int]$_.ProcessId) })
-        $olderWaiting = @($launchers | Where-Object {
-            -not $parents.ContainsKey([int]$_.ProcessId) -and
-            ($_.CreationDate -lt $selfStart -or ($_.CreationDate -eq $selfStart -and $_.ProcessId -lt $PID)) })
-        if ($active.Count + $olderWaiting.Count -lt $maxParallel) { break }
+        $ahead = @($active) + @($olderWaiting)
+        $why = Get-AutoplayTurn $ahead $own.Exe $own.Clients $free $maxParallel $explicit
+        if ($why -eq 'go') { break }
 
         # Nobody plays: the waiters ahead may be stuck on the older rule. Go after 15 s, 10 s more per waiter ahead.
         if ($active.Count -eq 0) {
@@ -45,12 +97,38 @@ function Wait-AutoplayLauncherTurn {
         } else {
             $idleSince = $null
         }
-        if ($null -eq $waitedFor) {
-            $waitedFor = Get-Date
-            $ahead = @($active + $olderWaiting)
-            Write-Output "BUSY another autoplay run is in flight or queued first (launcher pid $($ahead[0].ProcessId)): waiting for it"
+        if ($waited.Count -eq 0) {
+            Write-Output ("BUSY ({0}, {1:0.0} GB free) {2} autoplay run(s) in flight or queued first (launcher pid {3}): waiting" -f
+                $why, $free, $ahead.Count, $ahead[0].ProcessId)
         }
         Start-Sleep -Seconds 5
+        $waited[$why] = [double]$waited[$why] + ((Get-Date) - $polled).TotalSeconds
     }
-    if ($null -ne $waitedFor) { Write-Output ("queue wait {0:0}s" -f ((Get-Date) - $waitedFor).TotalSeconds) }
+    $script:AutoplayPortsTaken = @($ahead | ForEach-Object { $_.Port; $_.Ports } | Where-Object { $_ })
+    $total = ((Get-Date) - $arrived).TotalSeconds
+    if ($waited.Count -gt 0) { Write-Output ("queue wait {0:0}s" -f $total) }
+    try {
+        $dir = Join-Path $env:LOCALAPPDATA 'com.unpseudo.autoplay'
+        New-Item -ItemType Directory -Force -Path $dir | Out-Null
+        $reasons = [ordered]@{}
+        foreach ($key in $waited.Keys) { $reasons[$key] = [Math]::Round($waited[$key]) }
+        $line = [ordered]@{ t = (Get-Date -Format s); pid = $PID; exe = $own.Exe; clients = $own.Clients
+            wait = [Math]::Round($total); reasons = $reasons; freeGB = [Math]::Round($free, 1)
+            beside = @($ahead | ForEach-Object { $_.ProcessId }) } | ConvertTo-Json -Compress
+        [System.IO.File]::AppendAllText((Join-Path $dir 'queue.jsonl'), $line + "`n")
+    } catch { Write-Output "queue: journal not written ($($_.Exception.Message))" }
+}
+
+# A multi-process run agrees on one port and never moves it: pick it once the turn has come, away from the runs beside it.
+function Get-AutoplayFreePort([int]$Port) {
+    for ($p = $Port; $p -lt $Port + 50; $p++) {
+        if ($AutoplayPortsTaken -contains $p) { continue }
+        $socket = New-Object System.Net.Sockets.Socket ([System.Net.Sockets.AddressFamily]::InterNetwork), 'Dgram', 'Udp'
+        try {
+            $socket.ExclusiveAddressUse = $true
+            $socket.Bind((New-Object System.Net.IPEndPoint ([System.Net.IPAddress]::Any), $p))
+            return $p
+        } catch { } finally { $socket.Close() }
+    }
+    return $Port
 }

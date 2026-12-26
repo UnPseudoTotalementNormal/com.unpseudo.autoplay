@@ -80,9 +80,10 @@ public static class NoActivateLauncherNet
 }
 "@
 
-# One autoplay run at a time on the machine, first come first served (AUTOPLAY_MAX_PARALLEL=N: N at once).
+# First come first served; a second run plays beside the first when the memory allows it (AUTOPLAY_MAX_PARALLEL=N: exactly N).
 . (Join-Path $PSScriptRoot 'launcher-queue.ps1')
 Wait-AutoplayLauncherTurn
+$Port = Get-AutoplayFreePort $Port
 
 $exePath = (Resolve-Path $Exe).Path
 $exeDir = Split-Path $exePath

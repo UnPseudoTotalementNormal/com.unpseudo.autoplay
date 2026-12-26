@@ -3,6 +3,18 @@
 Release tags are `vX.Y.Z` = the `version` in `package.json`. A project pins one in its manifest
 (`…com.unpseudo.autoplay.git#vX.Y.Z`); updating the package there = bumping that tag.
 
+## [0.3.0] - 2026-12-27
+
+### Changed
+- Two runs may share the machine: a launcher whose turn is second plays beside the first when it comes from another
+  build and the free memory covers both runs plus 3 GB for the editors; otherwise it waits as before, in order. One run
+  at a time made four sessions wait 88 min for 47 min of play. `AUTOPLAY_MAX_PARALLEL=N` still means exactly N (1 = alone).
+- `launch-net.ps1` picks its port once its turn has come, away from the runs beside it.
+
+### Added
+- `%LOCALAPPDATA%/com.unpseudo.autoplay/queue.jsonl`: one line per start (wait and its reasons, free memory, runs beside).
+- `Tools~/test-launcher-queue.ps1`: the queue's decisions, checked without starting a game.
+
 ## [0.2.2] - 2026-12-04
 
 ### Added

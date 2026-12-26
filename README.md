@@ -111,6 +111,9 @@ to capture it from its first frame.
   with `-autoplay-no-png`, all without focus, everything killed at the end).
 - `launch-background.ps1` — starts a player **without focus** (`SW_SHOWNOACTIVATE`), passes the focused window to the
   player so it can hand focus back, waits (bounded), always kills it at the end.
+- `launcher-queue.ps1` — whose turn it is when several sessions share the machine: first come first served, a second run
+  beside the first when it comes from another build and the memory allows it. Launch and let it wait: a loop of your own
+  that waits for "no game running" first only loses its place. `AUTOPLAY_MAX_PARALLEL=1` plays alone (timing measures).
 
 ## What we learned the hard way
 
