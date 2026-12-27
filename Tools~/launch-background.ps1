@@ -73,7 +73,7 @@ Wait-AutoplayLauncherTurn
 
 $exePath = (Resolve-Path $Exe).Path
 $foreground = [NoActivateLauncher]::GetForegroundWindow().ToInt64()
-$fullArgs = "$PlayerArgs -autoplay-restore-hwnd $foreground"
+$fullArgs = "$(Set-AutoplayFreePort $PlayerArgs) -autoplay-restore-hwnd $foreground"
 $playerPid = [NoActivateLauncher]::Start($exePath, $fullArgs, (Split-Path $exePath))
 Write-Output "player pid=$playerPid (focus handed back to hwnd $foreground)"
 

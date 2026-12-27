@@ -3,6 +3,12 @@
 Release tags are `vX.Y.Z` = the `version` in `package.json`. A project pins one in its manifest
 (`…com.unpseudo.autoplay.git#vX.Y.Z`); updating the package there = bumping that tag.
 
+## [0.3.1] - 2026-12-27
+
+### Fixed
+- Two single-player runs started in the same second both took the default port and the second failed to host
+  (`StartHost failed on UDP 7851`): `launch-background.ps1` now gives each run a port away from the runs beside it.
+
 ## [0.3.0] - 2026-12-27
 
 ### Changed

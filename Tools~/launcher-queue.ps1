@@ -119,6 +119,14 @@ function Wait-AutoplayLauncherTurn {
     } catch { Write-Output "queue: journal not written ($($_.Exception.Message))" }
 }
 
+# A single player looks for a free port itself, but two of them started in the same second both find the same one
+# (2026-12-27: "StartHost failed on UDP 7851"): the launcher gives it a port away from the runs beside it.
+function Set-AutoplayFreePort([string]$PlayerArgs) {
+    if ($PlayerArgs -notmatch '-autoplay-port\s+(\d+)') { return $PlayerArgs }
+    $port = [int]$Matches[1]
+    return $PlayerArgs -replace '(-autoplay-port\s+)\d+', ('${1}' + (Get-AutoplayFreePort $port))
+}
+
 # A multi-process run agrees on one port and never moves it: pick it once the turn has come, away from the runs beside it.
 function Get-AutoplayFreePort([int]$Port) {
     for ($p = $Port; $p -lt $Port + 50; $p++) {

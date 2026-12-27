@@ -32,5 +32,12 @@ Check 'port: skips a bound and an agreed one' (Get-AutoplayFreePort 7990) 7992
 $held.Close()
 Check 'port: kept when free' (Get-AutoplayFreePort 7990) 7990
 
+# Two solo runs of two checkouts, same default port, started together: the second reads the first's command line.
+$script:AutoplayPortsTaken = @((Read-AutoplayLauncher 'powershell.exe -File C:/x/launch-background.ps1 -Exe C:/W/Game.exe -PlayerArgs "-autoplay -autoplay-port 7990 -autoplay-out C:/o"').Port)
+Check 'solo beside solo: another port' (Set-AutoplayFreePort '-autoplay -autoplay-port 7990 -autoplay-out C:/o') '-autoplay -autoplay-port 7991 -autoplay-out C:/o'
+$script:AutoplayPortsTaken = @()
+Check 'solo alone: its port'           (Set-AutoplayFreePort '-autoplay -autoplay-port 7990 -autoplay-out C:/o') '-autoplay -autoplay-port 7990 -autoplay-out C:/o'
+Check 'solo without a port: untouched' (Set-AutoplayFreePort '-autoplay') '-autoplay'
+
 if ($script:failed) { Write-Output "$($script:failed) FAILED"; exit 1 }
 Write-Output 'all passed'
