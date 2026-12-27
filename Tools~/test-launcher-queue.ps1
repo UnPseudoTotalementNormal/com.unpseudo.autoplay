@@ -18,6 +18,18 @@ Check 'same checkout waits'                     (Get-AutoplayTurn @(Run 'a' 0 1.
 Check 'asked for alone'                         (Get-AutoplayTurn @(Run 'b' 0 1.4) 'a' 0 20 1 $true) 'busy'
 Check 'lanes of one checkout, asked for'        (Get-AutoplayTurn @(Run 'a' 0 1.4) 'a' 0 1 2 $true) 'go'
 
+function Film([string]$exe, [bool]$waiting) { [pscustomobject]@{ Exe = $exe; Clients = 0; GameGB = 1.4; Film = $true; Waiting = $waiting } }
+Check 'film beside a film waits'               (Get-AutoplayTurn @(Film 'b' $false) 'a' 0 20 2 $false $true) 'film'
+Check 'film beside a plain run'                (Get-AutoplayTurn @(Run 'b' 0 1.4) 'a' 0 20 2 $false $true) 'go'
+Check 'plain run beside a film'                (Get-AutoplayTurn @(Film 'b' $false) 'a' 0 20 2 $false $false) 'go'
+Check 'plain run passes a waiting film'        (Get-AutoplayTurn @((Film 'b' $false), (Film 'c' $true)) 'a' 0 20 2 $false $false) 'go'
+Check 'but not two plain runs ahead'           (Get-AutoplayTurn @((Film 'b' $false), (Run 'c' 0 1.4)) 'a' 0 20 2 $false $false) 'busy'
+Check 'no film plays: the waiting film first'  (Get-AutoplayTurn @((Run 'b' 0 1.4), (Film 'c' $true)) 'a' 0 20 2 $false $false) 'busy'
+Check 'films of a sweep, asked for'            (Get-AutoplayTurn @(Film 'b' $false) 'a' 0 20 2 $true $true) 'go'
+Check 'film: read on the command line'         (Read-AutoplayLauncher 'x launch-net.ps1 -Exe a.exe -CommonArgs "-autoplay-record `"vote:27`" -autoplay-record-fps 20"').Film 'True'
+Check 'film: video'                            (Read-AutoplayLauncher 'x launch-background.ps1 -Exe a.exe -PlayerArgs "-autoplay -autoplay-video"').Film 'True'
+Check 'film: an option alone is not one'       (Read-AutoplayLauncher 'x launch-background.ps1 -Exe a.exe -PlayerArgs "-autoplay -autoplay-record-fps 20"').Film 'False'
+
 $net = Read-AutoplayLauncher 'powershell.exe -File C:\x\Tools~\launch-net.ps1 -Exe C:/W/One/Game.exe -Clients 2 -Seed 7 -Port 7876 -OutRoot C:/o'
 Check 'net: build'   $net.Exe 'c:\w\one\game.exe'
 Check 'net: clients' $net.Clients 2

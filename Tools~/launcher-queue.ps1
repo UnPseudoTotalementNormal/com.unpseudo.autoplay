@@ -6,6 +6,8 @@
 #   - one run ahead: go beside it when it comes from another build (two runs of one checkout share its runs folder) AND
 #     the memory allows it: free memory, minus what the runs ahead have not taken yet (a game that starts), minus what
 #     this run needs, must leave $AutoplayReserveGB for the rest of the machine (editors, builds);
+#   - two films never together: each then goes half as fast (2026-12-27: 0.29 and 0.36 s per frame instead of 0.14), nothing
+#     is won and the stall limit cuts them. While a film plays, a run without a film may pass the films that wait;
 #   - two ahead: wait.
 # Measured on 2026-12-26 (32 GB, 16 threads): one run at a time made four sessions wait 88 min for 47 min of play, with
 # 7 to 17 GB free most of the time. A game process takes 1.2 to 1.4 GB.
@@ -19,15 +21,19 @@ $AutoplayGameGB = 1.4
 $AutoplayReserveGB = 3.0
 $AutoplayPortsTaken = @()
 
-# The decision alone, on plain values (tested by test-launcher-queue.ps1). $Ahead: Exe, Clients, GameGB (already taken).
-function Get-AutoplayTurn($Ahead, [string]$Exe, [int]$Clients, [double]$FreeGB, [int]$MaxParallel, [bool]$Explicit) {
+# The decision alone, on plain values (tested by test-launcher-queue.ps1). $Ahead: Exe, Clients, GameGB (already
+# taken), Film (records its frames), Waiting (queued, no game yet).
+function Get-AutoplayTurn($Ahead, [string]$Exe, [int]$Clients, [double]$FreeGB, [int]$MaxParallel, [bool]$Explicit, [bool]$Film) {
     $Ahead = @($Ahead)
+    $filming = @($Ahead | Where-Object { $_.Film -and -not $_.Waiting }).Count -gt 0
+    if (-not $Explicit -and -not $Film -and $filming) { $Ahead = @($Ahead | Where-Object { -not ($_.Film -and $_.Waiting) }) }
     if ($Ahead.Count -eq 0) { return 'go' }
     if ($Ahead.Count -ge $MaxParallel) { return 'busy' }
     if ($Explicit) { return 'go' }
     $left = $FreeGB - $AutoplayGameGB * (1 + $Clients)
     foreach ($run in $Ahead) {
         if ($run.Exe -eq $Exe) { return 'same build' }
+        if ($Film -and $run.Film) { return 'film' }
         $left -= [Math]::Max(0.0, $AutoplayGameGB * (1 + $run.Clients) - $run.GameGB)
     }
     if ($left -lt $AutoplayReserveGB) { return 'memory' }
@@ -42,7 +48,8 @@ function Read-AutoplayLauncher([string]$CommandLine) {
     if ($CommandLine -match 'launch-net\.ps1') { $clients = 3; if ($CommandLine -match '-Clients\s+(\d+)') { $clients = [int]$Matches[1] } }
     $port = 0
     if ($CommandLine -match '-Port\s+(\d+)') { $port = [int]$Matches[1] }
-    return [pscustomobject]@{ Exe = $exe; Clients = $clients; Port = $port }
+    $film = $CommandLine -match '-autoplay-(record|video)(?![a-z-])'
+    return [pscustomobject]@{ Exe = $exe; Clients = $clients; Port = $port; Film = $film }
 }
 
 function Wait-AutoplayLauncherTurn {
@@ -77,12 +84,13 @@ function Wait-AutoplayLauncherTurn {
             $run | Add-Member ProcessId $launcher.ProcessId
             $run | Add-Member GameGB (($games | Measure-Object WorkingSetSize -Sum).Sum / 1GB)
             $run | Add-Member Ports @($games | ForEach-Object { if ($_.CommandLine -match '-autoplay-port\s+(\d+)') { [int]$Matches[1] } })
+            $run | Add-Member Waiting ($games.Count -eq 0)
             if ($games.Count -gt 0) { $active += $run }
             elseif ($launcher.CreationDate -lt $selfStart -or
                     ($launcher.CreationDate -eq $selfStart -and $launcher.ProcessId -lt $PID)) { $olderWaiting += $run }
         }
         $ahead = @($active) + @($olderWaiting)
-        $why = Get-AutoplayTurn $ahead $own.Exe $own.Clients $free $maxParallel $explicit
+        $why = Get-AutoplayTurn $ahead $own.Exe $own.Clients $free $maxParallel $explicit $own.Film
         if ($why -eq 'go') { break }
 
         # Nobody plays: the waiters ahead may be stuck on the older rule. Go after 15 s, 10 s more per waiter ahead.
@@ -112,7 +120,7 @@ function Wait-AutoplayLauncherTurn {
         New-Item -ItemType Directory -Force -Path $dir | Out-Null
         $reasons = [ordered]@{}
         foreach ($key in $waited.Keys) { $reasons[$key] = [Math]::Round($waited[$key]) }
-        $line = [ordered]@{ t = (Get-Date -Format s); pid = $PID; exe = $own.Exe; clients = $own.Clients
+        $line = [ordered]@{ t = (Get-Date -Format s); pid = $PID; exe = $own.Exe; clients = $own.Clients; film = $own.Film
             wait = [Math]::Round($total); reasons = $reasons; freeGB = [Math]::Round($free, 1)
             beside = @($ahead | ForEach-Object { $_.ProcessId }) } | ConvertTo-Json -Compress
         [System.IO.File]::AppendAllText((Join-Path $dir 'queue.jsonl'), $line + "`n")

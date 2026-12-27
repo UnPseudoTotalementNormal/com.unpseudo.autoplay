@@ -3,6 +3,12 @@
 Release tags are `vX.Y.Z` = the `version` in `package.json`. A project pins one in its manifest
 (`…com.unpseudo.autoplay.git#vX.Y.Z`); updating the package there = bumping that tag.
 
+## [0.3.2] - 2026-12-27
+
+### Changed
+- The queue never plays two recorded runs together (`-autoplay-record`, `-autoplay-video`): each went half as fast. A run
+  without a recording may pass the recorded ones that wait while a film plays.
+
 ## [0.3.1] - 2026-12-27
 
 ### Fixed
